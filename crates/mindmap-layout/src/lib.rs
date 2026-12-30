@@ -275,7 +275,7 @@ pub fn compute_layout(doc: &Document, measurer: &mut dyn TextMeasurer) -> Layout
     }
 
     let root = doc.root_id();
-    let root_side = resolve_root_child_sides(doc, &heights, &sizes);
+    let root_side = resolve_root_child_sides(doc, &sizes);
 
     let mut rects: HashMap<NodeId, Rect> = HashMap::with_capacity(visible.len());
     let mut sides: HashMap<NodeId, Side> = HashMap::with_capacity(visible.len());
@@ -342,48 +342,16 @@ pub fn compute_layout(doc: &Document, measurer: &mut dyn TextMeasurer) -> Layout
 
 fn resolve_root_child_sides(
     doc: &Document,
-    heights: &HashMap<NodeId, f32>,
     sizes: &HashMap<NodeId, Vec2>,
 ) -> HashMap<NodeId, Side> {
+    // Side-less root children always go right: no edit may move a branch to the other side.
     let root = doc.root_id();
-    let mut resolved = HashMap::new();
-    if doc.expect_node(root).folded {
-        return resolved;
-    }
-    let children: Vec<NodeId> = doc
-        .children(root)
+    doc.children(root)
         .iter()
         .copied()
         .filter(|c| sizes.contains_key(c))
-        .collect();
-    let mut left_height = 0.0f32;
-    let mut right_height = 0.0f32;
-    for &child in &children {
-        match doc.expect_node(child).side {
-            Side::Left => left_height += heights.get(&child).copied().unwrap_or(0.0),
-            Side::Right => right_height += heights.get(&child).copied().unwrap_or(0.0),
-            Side::Inherit => {}
-        }
-    }
-    for &child in &children {
-        let h = heights.get(&child).copied().unwrap_or(0.0);
-        let side = match doc.expect_node(child).side {
-            Side::Left => Side::Left,
-            Side::Right => Side::Right,
-            Side::Inherit => {
-                // Ties go to Right.
-                if left_height < right_height {
-                    left_height += h;
-                    Side::Left
-                } else {
-                    right_height += h;
-                    Side::Right
-                }
-            }
-        };
-        resolved.insert(child, side);
-    }
-    resolved
+        .map(|c| (c, doc.expect_node(c).side.or_right()))
+        .collect()
 }
 
 fn push_children(
@@ -498,21 +466,25 @@ mod tests {
     }
 
     #[test]
-    fn inherit_root_children_balance_by_height_ties_right() {
+    fn sideless_root_children_go_right_and_are_never_redistributed() {
         let mut doc = Document::new(0);
         let root = doc.root_id();
         let a = doc.insert_new_node(root, None, "A".into(), 0);
         let b = doc.insert_new_node(root, None, "B".into(), 0);
-        let c = doc.insert_new_node(root, None, "C".into(), 0);
-        let l = layout(&doc);
-        // First tie -> Right, second -> Left, third -> Right (left smaller? after two: right 1, left 1 => tie Right)
-        assert_eq!(l.resolved_side(a), Some(Side::Right));
-        assert_eq!(l.resolved_side(b), Some(Side::Left));
-        assert_eq!(l.resolved_side(c), Some(Side::Right));
-        let ra = l.rect(a).unwrap();
-        let rc = l.rect(c).unwrap();
-        assert!(ra.bottom() <= rc.top());
-        assert!((rc.top() - ra.bottom() - V_GAP).abs() < 0.001);
+        assert_eq!(layout(&doc).resolved_side(a), Some(Side::Right));
+        assert_eq!(layout(&doc).resolved_side(b), Some(Side::Right));
+
+        let l = doc.insert_new_node(root, None, "L".into(), 0);
+        doc.expect_node_mut(l).side = Side::Left;
+        let r = doc.insert_new_node(root, None, "Tall".into(), 0);
+        for i in 0..5 {
+            let _ = doc.insert_new_node(r, None, format!("child {i}"), 0);
+        }
+        let result = layout(&doc);
+        assert_eq!(result.resolved_side(l), Some(Side::Left));
+        assert_eq!(result.resolved_side(r), Some(Side::Right));
+        assert_eq!(result.resolved_side(b), Some(Side::Right));
+        assert_eq!(result.resolved_side(a), Some(Side::Right));
     }
 
     #[test]

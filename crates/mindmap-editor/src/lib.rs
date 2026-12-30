@@ -448,17 +448,20 @@ impl Editor {
     }
 
     pub fn add_child(&mut self, now_ms: i64) -> Option<NodeId> {
+        if self.selection == self.doc.root_id() {
+            return self.add_root_branch(Side::Right, now_ms);
+        }
         self.begin_creation(self.selection, None, Side::Inherit, now_ms)
     }
 
     pub fn add_sibling_after(&mut self, now_ms: i64) -> Option<NodeId> {
         if self.selection == self.doc.root_id() {
-            return self.add_child(now_ms);
+            return self.add_root_branch(Side::Right, now_ms);
         }
         let parent = self.doc.parent(self.selection)?;
         let idx = self.doc.child_index(self.selection)?;
         let side = if parent == self.doc.root_id() {
-            self.doc.expect_node(self.selection).side
+            self.doc.expect_node(self.selection).side.or_right()
         } else {
             Side::Inherit
         };
@@ -467,16 +470,21 @@ impl Editor {
 
     pub fn add_sibling_before(&mut self, now_ms: i64) -> Option<NodeId> {
         if self.selection == self.doc.root_id() {
-            return self.add_child(now_ms);
+            return self.add_root_branch(Side::Left, now_ms);
         }
         let parent = self.doc.parent(self.selection)?;
         let idx = self.doc.child_index(self.selection)?;
         let side = if parent == self.doc.root_id() {
-            self.doc.expect_node(self.selection).side
+            self.doc.expect_node(self.selection).side.or_right()
         } else {
             Side::Inherit
         };
         self.begin_creation(parent, Some(idx), side, now_ms)
+    }
+
+    /// Appends a new branch on the given side of the root.
+    pub fn add_root_branch(&mut self, side: Side, now_ms: i64) -> Option<NodeId> {
+        self.begin_creation(self.doc.root_id(), None, side, now_ms)
     }
 
     // -----------------------------------------------------------------------
@@ -495,18 +503,38 @@ impl Editor {
             return false;
         };
         let deleted = self.selection;
+        // Select the sibling above, else the one below, else the parent. Root branches only count
+        // siblings on their own side, since the others are not above or below on screen.
+        let root = self.doc.root_id();
+        let side = self.doc.expect_node(deleted).side.or_right();
+        let siblings: Vec<NodeId> = self
+            .doc
+            .children(parent)
+            .iter()
+            .copied()
+            .filter(|s| parent != root || self.doc.expect_node(*s).side.or_right() == side)
+            .collect();
+        let idx = siblings.iter().position(|s| *s == deleted).unwrap_or(0);
+        let next = siblings
+            .get(idx.wrapping_sub(1))
+            .or_else(|| siblings.get(idx + 1))
+            .copied()
+            .unwrap_or(parent);
         let before = self.begin_transaction();
         if self.doc.remove_subtree(deleted).is_none() {
             self.abort_transaction(before);
             return false;
         }
-        self.selection = parent;
+        self.selection = next;
         self.clear_navigation_history();
-        self.finish_change_with(before, deleted, parent);
+        self.finish_change_with(before, deleted, next);
         true
     }
 
     pub fn can_move_up(&self) -> bool {
+        if self.is_root_branch() {
+            return true;
+        }
         if self.edit.is_some() || self.selection == self.doc.root_id() {
             return false;
         }
@@ -514,6 +542,9 @@ impl Editor {
     }
 
     pub fn can_move_down(&self) -> bool {
+        if self.is_root_branch() {
+            return true;
+        }
         if self.edit.is_some() || self.selection == self.doc.root_id() {
             return false;
         }
@@ -526,11 +557,72 @@ impl Editor {
     }
 
     pub fn move_selected_up(&mut self) -> bool {
+        if self.is_root_branch() {
+            return self.move_root_branch(true);
+        }
         self.swap_with_sibling(-1)
     }
 
     pub fn move_selected_down(&mut self) -> bool {
+        if self.is_root_branch() {
+            return self.move_root_branch(false);
+        }
         self.swap_with_sibling(1)
+    }
+
+    fn is_root_branch(&self) -> bool {
+        self.edit.is_none()
+            && self.selection != self.doc.root_id()
+            && self.doc.parent(self.selection) == Some(self.doc.root_id())
+    }
+
+    /// Moves a root branch among the branches on its shown side; past that side's edge it moves
+    /// to the top (or bottom) of the other side, which fixes its side explicitly.
+    fn move_root_branch(&mut self, up: bool) -> bool {
+        let root = self.doc.root_id();
+        let node = self.selection;
+        let shown_side = self.doc.expect_node(node).side.or_right();
+        let same: Vec<NodeId> = self
+            .doc
+            .children(root)
+            .iter()
+            .copied()
+            .filter(|c| self.doc.expect_node(*c).side.or_right() == shown_side)
+            .collect();
+        let Some(pos) = same.iter().position(|c| *c == node) else {
+            return false;
+        };
+        let wrap = if up { pos == 0 } else { pos + 1 == same.len() };
+        let before = self.begin_transaction();
+        if wrap {
+            // Child index 0 (or the last index) is the top (or bottom) of the other side's stack.
+            if !self.doc.detach_subtree(node)
+                || !self
+                    .doc
+                    .attach_subtree(node, root, if up { Some(0) } else { None })
+            {
+                self.abort_transaction(before);
+                return false;
+            }
+            self.doc.expect_node_mut(node).side = if shown_side == Side::Left {
+                Side::Right
+            } else {
+                Side::Left
+            };
+        } else {
+            let other = same[if up { pos - 1 } else { pos + 1 }];
+            if !self.doc.swap_children(
+                root,
+                self.doc.child_index(node).unwrap_or(usize::MAX),
+                self.doc.child_index(other).unwrap_or(usize::MAX),
+            ) {
+                self.abort_transaction(before);
+                return false;
+            }
+            self.doc.expect_node_mut(node).side = shown_side;
+        }
+        self.finish_change(before);
+        true
     }
 
     fn swap_with_sibling(&mut self, delta: isize) -> bool {

@@ -147,6 +147,7 @@ pub struct StatusMessage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CursorPlacement {
     SelectAll,
+    End,
     AtPos(Pos2),
 }
 

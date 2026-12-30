@@ -588,6 +588,70 @@ fn right_click_context_menu_adds_child() {
     assert_eq!(harness.state().editor.doc().children(root).len(), 1);
 }
 
+fn click_root_with(harness: &mut Harness<'_, AppState>, button: PointerButton) {
+    let canvas = harness.state().last_canvas_rect.unwrap();
+    let root = harness.state().editor.doc().root_id();
+    let rect = harness.state().layout.rect(root).unwrap();
+    let viewport = harness.state().editor.viewport.clone();
+    let (sx, sy) = viewport.world_to_screen(rect.center_x() as f64, rect.center_y() as f64);
+    pointer_click(
+        harness,
+        Pos2::new(canvas.left() + sx as f32, canvas.top() + sy as f32),
+        button,
+    );
+    harness.run();
+}
+
+#[test]
+fn right_click_root_adds_branch_on_chosen_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = make_state(&dir);
+    let mut harness = make_harness(state);
+    harness.run();
+    click_root_with(&mut harness, PointerButton::Secondary);
+    harness.get_by_label("Add Branch Left Shift+Enter").click();
+    harness.run();
+    let root = harness.state().editor.doc().root_id();
+    let left = harness.state().editor.doc().children(root)[0];
+    assert_eq!(
+        harness.state().editor.doc().expect_node(left).side,
+        Side::Left
+    );
+
+    click_root_with(&mut harness, PointerButton::Secondary);
+    harness.get_by_label("Add Branch Right Enter").click();
+    harness.run();
+    let right = harness.state().editor.doc().children(root)[1];
+    assert_eq!(
+        harness.state().editor.doc().expect_node(right).side,
+        Side::Right
+    );
+}
+
+#[test]
+fn typing_on_selected_node_replaces_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = make_state(&dir);
+    let now = state.now_ms();
+    let child = state.editor.add_child(now).unwrap();
+    state.editor.set_edit_text("Old");
+    state.editor.commit_edit(now);
+    state.editor.select_node(child, now);
+    let mut harness = make_harness(state);
+    harness.run();
+    type_text(&mut harness, "N");
+    harness.run();
+    assert!(harness.state().editor.is_editing());
+    assert_eq!(harness.state().editor.edit_text(), Some("N"));
+    type_text(&mut harness, "ew");
+    harness.run();
+    assert_eq!(harness.state().editor.edit_text(), Some("New"));
+    harness.key_press(Key::Enter);
+    harness.run();
+    assert!(!harness.state().editor.is_editing());
+    assert_eq!(harness.state().editor.doc().expect_node(child).text, "New");
+}
+
 #[test]
 fn menu_file_new_works_for_clean_document() {
     let dir = tempfile::tempdir().unwrap();
@@ -999,10 +1063,16 @@ fn toolbar_buttons_create_edit_and_delete_nodes() {
         harness.state().editor.doc().expect_node(sibling).text,
         "Edited via toolbar"
     );
-    // Delete Node removes the selected subtree and selects the parent.
+    // Delete Node removes the selected subtree and selects the sibling above.
+    let first = harness.state().editor.doc().children(root)[0];
     harness.get_by_label("Delete Node").click();
     harness.run();
     assert_eq!(harness.state().editor.doc().children(root).len(), 1);
+    assert_eq!(harness.state().editor.selected_id(), first);
+    // Deleting the last branch selects the root, where Delete Node is disabled.
+    harness.get_by_label("Delete Node").click();
+    harness.run();
+    assert_eq!(harness.state().editor.doc().children(root).len(), 0);
     assert_eq!(harness.state().editor.selected_id(), root);
     assert!(
         harness
@@ -1010,7 +1080,9 @@ fn toolbar_buttons_create_edit_and_delete_nodes() {
             .accesskit_node()
             .is_disabled()
     );
-    // Undo restores the deleted node.
+    // Undo restores both deleted nodes.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
     assert_eq!(harness.state().editor.doc().children(root).len(), 2);
@@ -1027,7 +1099,7 @@ fn up_and_down_arrows_move_to_visually_above_and_below_nodes() {
         let id = state.editor.add_child(now).unwrap();
         state.editor.set_edit_text(name);
         state.editor.commit_edit(now);
-        assert!(state.editor.set_branch_side(id, Side::Right));
+        let _ = state.editor.set_branch_side(id, Side::Right);
         children.push(id);
         state.editor.select_node(root, 0);
     }
@@ -1093,7 +1165,7 @@ fn up_arrow_from_child_goes_to_sibling_above_and_child_above_at_all_zooms() {
     let branch = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("Branch");
     state.editor.commit_edit(now);
-    assert!(state.editor.set_branch_side(branch, Side::Right));
+    let _ = state.editor.set_branch_side(branch, Side::Right);
     state.editor.select_node(branch, 0);
     let mut kids = Vec::new();
     for name in ["Kid 1", "Kid 2", "Kid 3"] {
@@ -1198,11 +1270,11 @@ fn navigation_up_down_selects_closest_visible_node() {
         id
     };
     let a = add(&mut state, root, "A");
-    assert!(state.editor.set_branch_side(a, Side::Right));
+    let _ = state.editor.set_branch_side(a, Side::Right);
     let a1 = add(&mut state, a, "A1");
     let a2 = add(&mut state, a, "A2");
     let b = add(&mut state, root, "B");
-    assert!(state.editor.set_branch_side(b, Side::Left));
+    let _ = state.editor.set_branch_side(b, Side::Left);
     let b1 = add(&mut state, b, "B1");
     state.editor.select_node(root, 0);
     let mut harness = make_harness(state);
@@ -1386,14 +1458,14 @@ fn vertical_navigation_never_selects_ancestor_branch() {
     let top = state.editor.add_child(now).unwrap();
     state.editor.set_edit_text("Short");
     state.editor.commit_edit(now);
-    assert!(state.editor.set_branch_side(top, Side::Right));
+    let _ = state.editor.set_branch_side(top, Side::Right);
     state.editor.select_node(root, 0);
     let wide = state.editor.add_child(now).unwrap();
     state
         .editor
         .set_edit_text("A very wide lower branch label with text");
     state.editor.commit_edit(now);
-    assert!(state.editor.set_branch_side(wide, Side::Right));
+    let _ = state.editor.set_branch_side(wide, Side::Right);
     let mut kids = Vec::new();
     for name in ["Wide child 1", "Wide child 2", "Wide child 3"] {
         state.editor.select_node(wide, 0);
@@ -1462,11 +1534,11 @@ fn vertical_navigation_prefers_next_branch_over_own_children() {
         id
     };
     let a = add(&mut state, root, "Branch A");
-    assert!(state.editor.set_branch_side(a, Side::Right));
+    let _ = state.editor.set_branch_side(a, Side::Right);
     let a1 = add(&mut state, a, "A1");
     let a2 = add(&mut state, a, "A2");
     let b = add(&mut state, root, "Branch B");
-    assert!(state.editor.set_branch_side(b, Side::Right));
+    let _ = state.editor.set_branch_side(b, Side::Right);
     let b1 = add(&mut state, b, "B1");
     let b2 = add(&mut state, b, "B2");
     state.editor.select_node(a, 0);
@@ -1530,7 +1602,7 @@ fn left_left_right_right_returns_to_starting_position() {
         id
     };
     let a = add(&mut state, root, "A");
-    assert!(state.editor.set_branch_side(a, Side::Right));
+    let _ = state.editor.set_branch_side(a, Side::Right);
     let a1 = add(&mut state, a, "A1");
     let a2 = add(&mut state, a, "A2");
     state.editor.select_node(a2, 0);
@@ -1569,11 +1641,11 @@ fn flow_over_main_node_returns_to_same_left_node() {
         id
     };
     let l1 = add(&mut state, root, "L1");
-    assert!(state.editor.set_branch_side(l1, Side::Left));
+    let _ = state.editor.set_branch_side(l1, Side::Left);
     let l2 = add(&mut state, root, "L2");
-    assert!(state.editor.set_branch_side(l2, Side::Left));
+    let _ = state.editor.set_branch_side(l2, Side::Left);
     let r = add(&mut state, root, "R");
-    assert!(state.editor.set_branch_side(r, Side::Right));
+    let _ = state.editor.set_branch_side(r, Side::Right);
     state.editor.select_node(l2, 0);
     let mut harness = make_harness(state);
     harness.run();
@@ -1608,7 +1680,7 @@ fn arrow_navigation_respects_indentation_level_constraints() {
         id
     };
     let l1 = add_child(&mut state, root, "L1");
-    assert!(state.editor.set_branch_side(l1, Side::Left));
+    let _ = state.editor.set_branch_side(l1, Side::Left);
     let l2 = add_child(&mut state, l1, "L2");
     let l3 = add_child(&mut state, l2, "L3");
     state.editor.select_node(l3, 0);

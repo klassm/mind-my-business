@@ -90,6 +90,16 @@ pub enum Side {
     Right,
 }
 
+impl Side {
+    /// The side a root child is shown on: a child without a side goes right.
+    pub fn or_right(self) -> Side {
+        match self {
+            Side::Left => Side::Left,
+            _ => Side::Right,
+        }
+    }
+}
+
 /// Where a node's displayed text originated in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextSource {
