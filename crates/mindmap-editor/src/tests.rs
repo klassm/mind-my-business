@@ -135,6 +135,95 @@ fn add_sibling_after_and_before_order_and_sides() {
     e.set_edit_text("D");
     e.commit_edit(0);
     assert_eq!(e.doc.children(root), &[c, a, b, d]);
+    assert_eq!(e.doc.expect_node(d).side, Side::Right);
+}
+
+#[test]
+fn root_enter_picks_side_and_siblings_stay_on_shown_side() {
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let name = |e: &mut Editor, id: NodeId, text: &str| {
+        e.set_edit_text(text);
+        e.commit_edit(0);
+        assert_eq!(e.selection, id);
+    };
+    let r = e.add_sibling_after(0).unwrap();
+    name(&mut e, r, "R");
+    e.select_node(root, 0);
+    let l = e.add_sibling_before(0).unwrap();
+    name(&mut e, l, "L");
+    e.select_node(root, 0);
+    let t = e.add_child(0).unwrap();
+    name(&mut e, t, "T");
+    assert_eq!(e.doc.children(root), &[r, l, t]);
+    assert_eq!(e.doc.expect_node(r).side, Side::Right);
+    assert_eq!(e.doc.expect_node(l).side, Side::Left);
+    assert_eq!(e.doc.expect_node(t).side, Side::Right);
+
+    // A side-less root branch is shown on the right, so its siblings go there too.
+    e.doc.expect_node_mut(l).side = Side::Inherit;
+    e.select_node(l, 0);
+    let l2 = e.add_sibling_after(0).unwrap();
+    name(&mut e, l2, "L2");
+    assert_eq!(e.doc.children(root), &[r, l, l2, t]);
+    assert_eq!(e.doc.expect_node(l2).side, Side::Right);
+    e.select_node(l, 0);
+    let l3 = e.add_sibling_before(0).unwrap();
+    name(&mut e, l3, "L3");
+    assert_eq!(e.doc.expect_node(l3).side, Side::Right);
+}
+
+#[test]
+fn move_root_branch_stays_on_side_and_wraps_to_other_side() {
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let branch = |e: &mut Editor, side: Side, text: &str| {
+        let id = e.add_root_branch(side, 0).unwrap();
+        e.set_edit_text(text);
+        e.commit_edit(0);
+        id
+    };
+    let a = branch(&mut e, Side::Right, "A");
+    let l1 = branch(&mut e, Side::Left, "L1");
+    let b = branch(&mut e, Side::Right, "B");
+    let l2 = branch(&mut e, Side::Left, "L2");
+    assert_eq!(e.doc.children(root), &[a, l1, b, l2]);
+
+    // B is the bottom right branch: down wraps to the bottom of the left side.
+    e.select_node(b, 0);
+    assert!(e.can_move_down());
+    assert!(e.move_selected_down());
+    assert_eq!(e.doc.children(root), &[a, l1, l2, b]);
+    assert_eq!(e.doc.expect_node(b).side, Side::Left);
+    assert!(e.undo());
+    assert_eq!(e.doc.children(root), &[a, l1, b, l2]);
+    assert_eq!(e.doc.expect_node(b).side, Side::Right);
+
+    // Within a side, only the branches on that side are swapped.
+    assert!(e.move_selected_up());
+    assert_eq!(e.doc.children(root), &[b, l1, a, l2]);
+    assert_eq!(e.doc.expect_node(b).side, Side::Right);
+
+    // L1 is the top left branch: up wraps to the top of the right side.
+    e.select_node(l1, 0);
+    assert!(e.can_move_up());
+    assert!(e.move_selected_up());
+    assert_eq!(e.doc.children(root), &[l1, b, a, l2]);
+    assert_eq!(e.doc.expect_node(l1).side, Side::Right);
+
+    // A side-less branch is shown on the right and is pinned there when it moves.
+    e.doc.expect_node_mut(a).side = Side::Inherit;
+    e.select_node(a, 0);
+    assert!(e.move_selected_up());
+    assert_eq!(e.doc.children(root), &[l1, a, b, l2]);
+    assert_eq!(e.doc.expect_node(a).side, Side::Right);
+
+    // The only left branch wraps to the top of the right side; a lone branch flips sides.
+    e.select_node(l2, 0);
+    assert!(e.can_move_up());
+    assert!(e.move_selected_up());
+    assert_eq!(e.doc.children(root), &[l2, l1, a, b]);
+    assert_eq!(e.doc.expect_node(l2).side, Side::Right);
 }
 
 #[test]
@@ -180,7 +269,10 @@ fn move_reorder_promote_demote() {
     assert!(e.move_selected_up());
     assert_eq!(e.doc.children(root), &[b, a]);
     assert_eq!(e.selection, b);
-    assert!(!e.can_move_up());
+    assert!(
+        e.can_move_up(),
+        "the top root branch moves on to the other side"
+    );
     assert!(e.move_selected_down());
     assert_eq!(e.doc.children(root), &[a, b]);
 
@@ -1065,5 +1157,5 @@ fn set_branch_side_is_undoable_and_limited_to_root_children() {
     assert_eq!(e.doc().expect_node(branch).side, Side::Left);
     assert_eq!(e.selected_id(), leaf, "selection is unchanged");
     assert!(e.undo());
-    assert_eq!(e.doc().expect_node(branch).side, Side::Inherit);
+    assert_eq!(e.doc().expect_node(branch).side, Side::Right);
 }

@@ -337,6 +337,20 @@ impl AppState {
         if Self::menu_button_item(ui, "Add Child", Some("Tab".into()), !edit_disabled) {
             self.queue(Action::AddChild);
         }
+        if root_selected {
+            if Self::menu_button_item(ui, "Add Branch Right", Some("Enter".into()), !edit_disabled)
+            {
+                self.queue(Action::AddSiblingAfter);
+            }
+            if Self::menu_button_item(
+                ui,
+                "Add Branch Left",
+                Some("Shift+Enter".into()),
+                !edit_disabled,
+            ) {
+                self.queue(Action::AddSiblingBefore);
+            }
+        }
         if Self::menu_button_item(
             ui,
             "Add Sibling After",

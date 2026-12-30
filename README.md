@@ -114,12 +114,13 @@ Shortcuts** dialog lists all bindings.
 | Save / Save As | Primary+S / Primary+Shift+S |
 | Quit | Primary+Q (macOS menu/OS close on other platforms) |
 | Undo / Redo | Primary+Z / Primary+Shift+Z (Primary+Y on Windows/Linux) |
-| Add child | Tab |
-| Add sibling after / before | Enter / Shift+Enter |
-| Edit text | F2 or double-click |
+| Add child | Tab (on the root: new branch on the right) |
+| Add sibling after / before | Enter / Shift+Enter (on the root: new branch on the right / left) |
+| Add branch left / right on the root | Right-click the root, or Shift+Enter / Enter |
+| Edit text | Start typing, F2 or double-click |
 | Commit edit / newline / cancel | Enter / Shift+Enter / Esc |
 | Delete subtree | Delete or Backspace |
-| Move up / down | Primary+Up / Primary+Down |
+| Move up / down | Primary+Up / Primary+Down (a root branch moves within its side, then on to the other side) |
 | Promote / demote | Primary+Left / Primary+Right |
 | Toggle fold | Space |
 | Unfold and select first child | Shift+Space |

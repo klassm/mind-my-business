@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use eframe::egui::text::CCursorRange;
+use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{
     self, Align, CursorIcon, FontId, Key, Layout, Modifiers, PointerButton, Pos2, Rect as EguiRect,
     Sense, TextEdit, Ui, UiBuilder, Vec2 as EguiVec2,
@@ -340,6 +340,7 @@ impl AppState {
         if let Some(placement) = pending_cursor {
             let range = match placement {
                 CursorPlacement::SelectAll => CCursorRange::select_all(&output.galley),
+                CursorPlacement::End => CCursorRange::one(CCursor::new(output.galley.text().len())),
                 CursorPlacement::AtPos(pos) => {
                     let local =
                         EguiVec2::new(pos.x - output.galley_pos.x, pos.y - output.galley_pos.y);

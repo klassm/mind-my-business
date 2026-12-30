@@ -1,7 +1,7 @@
 use eframe::egui::{self, Key, Modifiers};
 use mindmap_editor::Direction;
 
-use super::{Action, AppState};
+use super::{Action, AppState, CursorPlacement};
 
 impl AppState {
     pub(super) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
@@ -106,6 +106,30 @@ impl AppState {
                 } else {
                     action = Some(Action::ToggleFold);
                 }
+            }
+        }
+
+        // Typing a printable character edits the selected node and replaces its text.
+        if action.is_none() {
+            let typed = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(t)
+                            if !t.trim().is_empty()
+                                && !i.modifiers.command
+                                && !i.modifiers.ctrl =>
+                        {
+                            Some(t.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect::<String>()
+            });
+            if !typed.is_empty() {
+                self.start_edit_with_cursor(Some(CursorPlacement::End));
+                self.edit_buffer = Some(typed.clone());
+                self.editor.set_edit_text(&typed);
             }
         }
 
