@@ -1063,10 +1063,16 @@ fn toolbar_buttons_create_edit_and_delete_nodes() {
         harness.state().editor.doc().expect_node(sibling).text,
         "Edited via toolbar"
     );
-    // Delete Node removes the selected subtree and selects the parent.
+    // Delete Node removes the selected subtree and selects the sibling above.
+    let first = harness.state().editor.doc().children(root)[0];
     harness.get_by_label("Delete Node").click();
     harness.run();
     assert_eq!(harness.state().editor.doc().children(root).len(), 1);
+    assert_eq!(harness.state().editor.selected_id(), first);
+    // Deleting the last branch selects the root, where Delete Node is disabled.
+    harness.get_by_label("Delete Node").click();
+    harness.run();
+    assert_eq!(harness.state().editor.doc().children(root).len(), 0);
     assert_eq!(harness.state().editor.selected_id(), root);
     assert!(
         harness
@@ -1074,7 +1080,9 @@ fn toolbar_buttons_create_edit_and_delete_nodes() {
             .accesskit_node()
             .is_disabled()
     );
-    // Undo restores the deleted node.
+    // Undo restores both deleted nodes.
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
     harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
     harness.run();
     assert_eq!(harness.state().editor.doc().children(root).len(), 2);

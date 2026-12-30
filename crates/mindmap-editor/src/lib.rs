@@ -503,14 +503,31 @@ impl Editor {
             return false;
         };
         let deleted = self.selection;
+        // Select the sibling above, else the one below, else the parent. Root branches only count
+        // siblings on their own side, since the others are not above or below on screen.
+        let root = self.doc.root_id();
+        let side = self.doc.expect_node(deleted).side.or_right();
+        let siblings: Vec<NodeId> = self
+            .doc
+            .children(parent)
+            .iter()
+            .copied()
+            .filter(|s| parent != root || self.doc.expect_node(*s).side.or_right() == side)
+            .collect();
+        let idx = siblings.iter().position(|s| *s == deleted).unwrap_or(0);
+        let next = siblings
+            .get(idx.wrapping_sub(1))
+            .or_else(|| siblings.get(idx + 1))
+            .copied()
+            .unwrap_or(parent);
         let before = self.begin_transaction();
         if self.doc.remove_subtree(deleted).is_none() {
             self.abort_transaction(before);
             return false;
         }
-        self.selection = parent;
+        self.selection = next;
         self.clear_navigation_history();
-        self.finish_change_with(before, deleted, parent);
+        self.finish_change_with(before, deleted, next);
         true
     }
 

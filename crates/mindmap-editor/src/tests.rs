@@ -248,6 +248,68 @@ fn delete_subtree_root_protected_and_parent_selected() {
 }
 
 #[test]
+fn delete_selects_sibling_above_then_below_then_parent() {
+    let mut e = Editor::new(0);
+    let root = e.doc.root_id();
+    let branch = |e: &mut Editor, side: Side, text: &str| {
+        let id = e.add_root_branch(side, 0).unwrap();
+        e.set_edit_text(text);
+        e.commit_edit(0);
+        id
+    };
+    let top = branch(&mut e, Side::Left, "Top");
+    let other = branch(&mut e, Side::Right, "Other side");
+    let gone = branch(&mut e, Side::Left, "Gone");
+    let bottom = branch(&mut e, Side::Left, "Bottom");
+    assert_eq!(e.doc.children(root), &[top, other, gone, bottom]);
+
+    e.select_node(gone, 0);
+    assert!(e.delete_selected());
+    assert_eq!(
+        e.selection, top,
+        "the sibling above, not the one on the other side"
+    );
+    assert!(e.undo());
+    assert_eq!(
+        e.selection, gone,
+        "undo restores the deleted node's selection"
+    );
+
+    e.select_node(top, 0);
+    assert!(e.delete_selected());
+    assert_eq!(e.selection, gone, "no sibling above: the one below");
+    assert!(e.undo());
+
+    e.select_node(gone, 0);
+    assert!(e.delete_selected());
+    e.select_node(top, 0);
+    assert!(e.delete_selected());
+    e.select_node(bottom, 0);
+    assert!(e.delete_selected());
+    assert_eq!(
+        e.selection, root,
+        "no branch left on this side: the parent, not the other side"
+    );
+
+    // Deeper down, plain child order decides.
+    let parent = e.add_root_branch(Side::Right, 0).unwrap();
+    e.set_edit_text("P");
+    e.commit_edit(0);
+    let first = e.add_child(0).unwrap();
+    e.set_edit_text("1");
+    e.commit_edit(0);
+    let second = e.add_child(0).unwrap();
+    e.set_edit_text("2");
+    e.commit_edit(0);
+    e.select_node(second, 0);
+    assert!(e.delete_selected());
+    assert_eq!(e.selection, first);
+    e.select_node(first, 0);
+    assert!(e.delete_selected());
+    assert_eq!(e.selection, parent);
+}
+
+#[test]
 fn move_reorder_promote_demote() {
     let mut e = Editor::new(0);
     let root = e.doc.root_id();
@@ -745,17 +807,17 @@ fn undo_redo_selection_targets_affected_nodes() {
     let a2 = e.add_child(0).unwrap();
     e.set_edit_text("A2");
     e.commit_edit(0);
-    // Select B, delete it, then select root and undo -> restored B selected.
+    // Select B, delete it (A above is selected), then select root and undo -> restored B selected.
     e.select_node(b, 0);
     assert!(e.delete_selected());
-    assert_eq!(e.selection, root);
-    e.select_node(a, 0);
+    assert_eq!(e.selection, a);
+    e.select_node(root, 0);
     assert!(e.undo());
     assert_eq!(e.selection, b);
-    // Redo delete removes B again and falls back to its parent root.
+    // Redo delete removes B again and selects A above it again.
     assert!(e.redo());
     assert!(!e.doc.contains(b));
-    assert_eq!(e.selection, root);
+    assert_eq!(e.selection, a);
 
     // Creation undo/redo selection with selection changed before undo.
     e.select_node(a, 0);
